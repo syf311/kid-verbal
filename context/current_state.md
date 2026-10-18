@@ -40,7 +40,7 @@
 - **Exam and practice modes** (task_016): parent picks per bank test. Exam = timed (official AMC time via "Full Exam"), results/answers/solutions only after submitting, official AMC 8/10/12 scoring + %. Practice = untimed, each question submitted on its own with immediate answer + solution, first answer counts, ends on the last question. Both resume later (answers saved per question; exam timer pauses on Pause or leaving the page)
 - **Practice hides the question source from kids** (task_017): in practice mode the kid sees question pictures without the "YYYY AMC ... Problem N" title line (auto-detected kid copy, original untouched) and no contest/year/number fields; parent review shows a contest + year + #number tag per question
 - **Kid view preview + renaming** (task_018): parent "Kid view" switch (`?view=kid`) on the math test page (read-only), review page and question bank shows exactly what the kid sees; `PUT /api/learning-plans/<id>` and `PUT /api/math-bank-tests/<id>` change only the title (parent only)
-- **Exam mode hides the question source too** (task_019): kids get title-free pictures and no contest/year/number in exam as well as practice; "Full Exam" fills the neutral title "Full Exam"; kids see exam titles as "Math Exam #<id>"
+- **Exam mode hides the question source too** (task_019): kids get title-free pictures and no contest/year/number in exam as well as practice; "Full Exam" fills the neutral title "Full Exam"; kids see exam titles as "Math Exam #<id>" and plan titles as "Learning Plan #<id>"
 - **Copy/paste prevention:** Text selection, right-click, and Ctrl+C disabled on test pages to deter cheating
 
 ### Writing
@@ -106,6 +106,7 @@
 
 ## Recent Changes (latest commits)
 
+1. **Kids see neutral learning plan titles** (task_019) — plan titles can name a contest ("AMC 8 Test Plan"), so a child sees "Learning Plan #<plan id>" on the dashboard, plan page and plan API; stored titles and parent pages unchanged.
 1. **Kids see neutral exam titles** (task_019) — exam titles name the contest and year, so a child (and the parent's Kid view) sees "Math Exam #<test id>" on the test page, browser tab, review page, learning plan and test list/summary APIs; stored titles and parent pages unchanged.
 1. **Exam mode also hides where a question comes from** (task_019) — `_math_kid_view` no longer checks the mode: in exam and practice a child gets the title-free picture and no contest/year/problem number/source/origin (test page + review); parents unchanged. Builder "Full Exam" now fills the title "Full Exam" instead of "<contest> <year>".
 1. **Kid view preview for parents and title renaming** (task_018) — "Kid view" switch (`templates/_kid_view_toggle.html`, `?view=kid`, parents only) on the math test page, review page and question bank: shows what the kid sees (practice: title-free pictures, no contest/year/number, no source tags; exam: originals); read-only on the test page (no answers saved, no timer, no submit). New parent-only `PUT /api/learning-plans/<id>` and `PUT /api/math-bank-tests/<id>` with body `{"title"}` — only the title changes, other fields rejected. Batch rename of practice plans/tests pending the old → new title table.

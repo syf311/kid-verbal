@@ -119,6 +119,13 @@ def parent_required(f):
     return decorated
 
 
+def _plan_title(plan):
+    """Plan titles can name a contest and year ("AMC 8 Test Plan"), so a kid sees a neutral one instead."""
+    if session.get("role") == "child":
+        return f"Learning Plan #{plan['id']}"
+    return plan["title"]
+
+
 def check_plan_completion(plan_id, conn):
     """Check if all items in a learning plan are completed; if so, mark the plan completed."""
     items = conn.execute(
@@ -1003,7 +1010,7 @@ def child_dashboard(child_id):
         science_study_sessions=[dict(s) for s in science_study_sessions],
         science_tests=[dict(t) for t in science_tests],
         completed_science_tests=[dict(t) for t in completed_science_tests],
-        learning_plans=[dict(p) for p in learning_plans],
+        learning_plans=[dict(p, title=_plan_title(p)) for p in learning_plans],
         role=role
     )
 
@@ -3331,7 +3338,7 @@ def view_plan_page(child_id, plan_id):
     if plan["status"] == "draft":
         return "This plan is not yet available", 403
     role = session.get("role", "child")
-    return render_template("view_plan.html", child=dict(child), plan=dict(plan), role=role)
+    return render_template("view_plan.html", child=dict(child), plan=dict(plan, title=_plan_title(plan)), role=role)
 
 
 # ── Learning Plan APIs ──
@@ -3452,7 +3459,7 @@ def get_learning_plan(plan_id):
             item_data["details"] = dict(row)
         item_list.append(item_data)
     conn.close()
-    result = dict(plan)
+    result = dict(plan, title=_plan_title(plan))
     result["items"] = item_list
     return jsonify(result)
 
