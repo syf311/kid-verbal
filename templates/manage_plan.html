@@ -4,6 +4,15 @@
 
 {% block extra_css %}
 <style>
+    .tag-editor { margin-bottom: 20px; }
+    .tag-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; border: 2px solid #e2e8f0; border-radius: 8px; background: #fff; cursor: text; }
+    .tag-box:focus-within { border-color: #667eea; }
+    .tag-box input { flex: 1; min-width: 140px; border: none !important; outline: none; padding: 4px !important; margin: 0 !important; box-shadow: none !important; font-size: 14px; }
+    .plan-tag { display: inline-flex; align-items: center; gap: 4px; background: #ebf4ff; color: #434190; border-radius: 12px; padding: 3px 10px; font-size: 13px; font-weight: 600; }
+    .plan-tag button { border: none; background: none; color: #667eea; cursor: pointer; font-size: 15px; line-height: 1; padding: 0 0 0 2px; }
+    .tag-suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    .tag-suggest button { border: 1px dashed #a3bffa; background: #fff; color: #4c51bf; border-radius: 12px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+    .tag-hint { font-size: 12px; color: #718096; margin-top: 6px; }
     .word-select-item {
         display: flex;
         align-items: center;
@@ -164,6 +173,15 @@
     <label style="font-weight: bold;">Plan Title</label>
     <input type="text" id="plan-title" placeholder="e.g. Week 5 Study Plan">
 </div>
+<div class="tag-editor">
+    <label style="font-weight: bold;">Tags</label>
+    <div class="tag-box" onclick="document.getElementById('plan-tag-input').focus()">
+        <span id="plan-tag-chips"></span>
+        <input type="text" id="plan-tag-input" placeholder="e.g. word-learning, press Enter" autocomplete="off">
+    </div>
+    <div class="tag-suggest" id="plan-tag-suggest"></div>
+    <div class="tag-hint">Your child sees these tags and can filter plans by them &mdash; don't put a year or contest source in a tag.</div>
+</div>
 <button class="btn btn-success" onclick="createPlan()" id="create-btn">Create Plan</button>
 
 {% else %}
@@ -171,6 +189,15 @@
 <div style="font-size: 14px; color: #666; margin-bottom: 20px;">
     {{ child.name }} | Status: <strong id="plan-status">{{ plan.status }}</strong>
     | Created {{ plan.created_at[:10] if plan.created_at else '' }}
+</div>
+<div class="tag-editor">
+    <label style="font-weight: bold;">Tags</label>
+    <div class="tag-box" onclick="document.getElementById('plan-tag-input').focus()">
+        <span id="plan-tag-chips"></span>
+        <input type="text" id="plan-tag-input" placeholder="e.g. word-learning, press Enter" autocomplete="off">
+    </div>
+    <div class="tag-suggest" id="plan-tag-suggest"></div>
+    <div class="tag-hint">Your child sees these tags and can filter plans by them &mdash; don't put a year or contest source in a tag.</div>
 </div>
 
 <!-- Plan items list -->
@@ -528,6 +555,81 @@ function escHtml(str) {
     return div.innerHTML;
 }
 
+// ── Plan tags ──
+
+let planTags = {{ (plan.tags if plan else [])|tojson }};
+let knownTags = [];
+
+function normTag(t) {
+    return t.trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
+}
+
+function renderPlanTags() {
+    document.getElementById('plan-tag-chips').innerHTML = planTags.map((t, i) =>
+        `<span class="plan-tag">${escHtml(t)}<button type="button" title="Remove" onclick="event.stopPropagation(); removePlanTag(${i})">&times;</button></span>`
+    ).join('');
+    const typed = normTag(document.getElementById('plan-tag-input').value);
+    const sugg = knownTags.filter(t => !planTags.includes(t) && (!typed || t.includes(typed))).slice(0, 15);
+    document.getElementById('plan-tag-suggest').innerHTML = sugg.map(t =>
+        `<button type="button" data-tag="${escHtml(t)}" onclick="addPlanTag(this.dataset.tag)">+ ${escHtml(t)}</button>`
+    ).join('');
+}
+
+async function savePlanTags(prev) {
+    if (!planId || planStatus === null) return;  // create page: sent with the new plan
+    const res = await fetch(`/api/learning-plans/${planId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tags: planTags })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+        planTags = data.tags;
+        showToast('Tags saved');
+    } else {
+        planTags = prev;
+        alert('Error: ' + (data.error || 'Failed to save tags'));
+    }
+    renderPlanTags();
+}
+
+function addPlanTag(raw) {
+    const prev = planTags.slice();
+    let changed = false;
+    raw.split(',').map(normTag).filter(Boolean).forEach(t => {
+        if (!planTags.includes(t)) { planTags.push(t); changed = true; }
+    });
+    document.getElementById('plan-tag-input').value = '';
+    renderPlanTags();
+    if (changed) savePlanTags(prev);
+}
+
+function removePlanTag(i) {
+    const prev = planTags.slice();
+    planTags.splice(i, 1);
+    renderPlanTags();
+    savePlanTags(prev);
+}
+
+(function initPlanTags() {
+    const input = document.getElementById('plan-tag-input');
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ',') {
+            e.preventDefault();
+            if (input.value.trim()) addPlanTag(input.value);
+        } else if (e.key === 'Backspace' && !input.value && planTags.length) {
+            removePlanTag(planTags.length - 1);
+        }
+    });
+    input.addEventListener('input', renderPlanTags);
+    input.addEventListener('blur', () => { if (input.value.trim()) addPlanTag(input.value); });
+    renderPlanTags();
+    fetch('/api/learning-plan-tags').then(r => r.ok ? r.json() : []).then(rows => {
+        knownTags = rows.map(r => r.tag);
+        renderPlanTags();
+    }).catch(() => {});
+})();
+
 {% if mode == 'create' %}
 async function createPlan() {
     const title = document.getElementById('plan-title').value.trim();
@@ -535,7 +637,7 @@ async function createPlan() {
     const res = await fetch('/api/learning-plans', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ child_id: childId, title })
+        body: JSON.stringify({ child_id: childId, title, tags: planTags })
     });
     if (res.ok) {
         const data = await res.json();

@@ -126,6 +126,46 @@ def _plan_title(plan):
     return plan["title"]
 
 
+MAX_PLAN_TAGS = 10
+MAX_PLAN_TAG_LEN = 40
+
+
+def _plan_tags(plan):
+    """Stored tags of a plan row as a list."""
+    try:
+        tags = json.loads(plan["tags"] or "[]")
+    except (ValueError, TypeError, IndexError, KeyError):
+        return []
+    return tags if isinstance(tags, list) else []
+
+
+def _plan_out(plan, **extra):
+    """Plan row as a dict for templates/JSON: kid-safe title, tags as a list."""
+    return dict(plan, title=_plan_title(plan), tags=_plan_tags(plan), **extra)
+
+
+def _normalize_plan_tags(value):
+    """Tags from the API -> (list, error). Lowercase, spaces/underscores become hyphens, duplicates dropped."""
+    if not isinstance(value, list):
+        return None, "tags must be a list of strings"
+    tags = []
+    for raw in value:
+        if not isinstance(raw, str):
+            return None, "tags must be a list of strings"
+        tag = re.sub(r"[\s_]+", "-", raw.strip().lower())
+        tag = re.sub(r"[^\w-]", "", tag)
+        tag = re.sub(r"-{2,}", "-", tag).strip("-")
+        if not tag:
+            continue
+        if len(tag) > MAX_PLAN_TAG_LEN:
+            return None, f"tag '{tag}' is too long (max {MAX_PLAN_TAG_LEN} characters)"
+        if tag not in tags:
+            tags.append(tag)
+    if len(tags) > MAX_PLAN_TAGS:
+        return None, f"too many tags (max {MAX_PLAN_TAGS})"
+    return tags, None
+
+
 def check_plan_completion(plan_id, conn):
     """Check if all items in a learning plan are completed; if so, mark the plan completed."""
     items = conn.execute(
@@ -437,7 +477,7 @@ def child_dashboard_summary(child_id):
         "math_tests": [dict(t) for t in math_tests],
         "math_bank_tests": [dict(t, title=_math_test_title(t)) for t in math_bank_tests],
         "writing_tests": [dict(t) for t in writing_tests],
-        "learning_plans": [dict(p) for p in learning_plans],
+        "learning_plans": [_plan_out(p) for p in learning_plans],
     })
 
 
@@ -1010,7 +1050,7 @@ def child_dashboard(child_id):
         science_study_sessions=[dict(s) for s in science_study_sessions],
         science_tests=[dict(t) for t in science_tests],
         completed_science_tests=[dict(t) for t in completed_science_tests],
-        learning_plans=[dict(p, title=_plan_title(p)) for p in learning_plans],
+        learning_plans=[_plan_out(p) for p in learning_plans],
         role=role
     )
 
@@ -3323,7 +3363,7 @@ def manage_plan_page(child_id, plan_id):
     conn.close()
     if not child or not plan:
         return "Not found", 404
-    return render_template("manage_plan.html", child=dict(child), plan=dict(plan), mode="manage")
+    return render_template("manage_plan.html", child=dict(child), plan=_plan_out(plan), mode="manage")
 
 
 @app.route("/child/<int:child_id>/learning-plan/<int:plan_id>")
@@ -3338,7 +3378,7 @@ def view_plan_page(child_id, plan_id):
     if plan["status"] == "draft":
         return "This plan is not yet available", 403
     role = session.get("role", "child")
-    return render_template("view_plan.html", child=dict(child), plan=dict(plan, title=_plan_title(plan)), role=role)
+    return render_template("view_plan.html", child=dict(child), plan=_plan_out(plan), role=role)
 
 
 # ── Learning Plan APIs ──
@@ -3351,10 +3391,13 @@ def create_learning_plan():
     title = data.get("title", "").strip()
     if not child_id or not title:
         return jsonify({"error": "child_id and title required"}), 400
+    tags, err = _normalize_plan_tags(data.get("tags", []))
+    if err:
+        return jsonify({"error": err}), 400
     conn = get_db()
     cursor = conn.execute(
-        "INSERT INTO learning_plan (child_id, created_by, title) VALUES (?, ?, ?)",
-        (child_id, session["account_id"], title)
+        "INSERT INTO learning_plan (child_id, created_by, title, tags) VALUES (?, ?, ?, ?)",
+        (child_id, session["account_id"], title, json.dumps(tags))
     )
     plan_id = cursor.lastrowid
     conn.commit()
@@ -3459,25 +3502,32 @@ def get_learning_plan(plan_id):
             item_data["details"] = dict(row)
         item_list.append(item_data)
     conn.close()
-    result = dict(plan, title=_plan_title(plan))
+    result = _plan_out(plan)
     result["items"] = item_list
     return jsonify(result)
 
 
+def _clean_title(title):
+    """Title from a rename request -> (title, error)."""
+    title = title.strip() if isinstance(title, str) else ""
+    if not title:
+        return None, "title is required"
+    if len(title) > 200:
+        return None, "title is too long (max 200 characters)"
+    return title, None
+
+
 def _rename(table, row_id):
-    """Change only the title of a plan or math bank test."""
+    """Change only the title of a math bank test."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "JSON body with a title is required"}), 400
     extra = sorted(set(data) - {"title"})
     if extra:
         return jsonify({"error": f"Only the title can be changed (got {', '.join(extra)})"}), 400
-    title = data.get("title")
-    title = title.strip() if isinstance(title, str) else ""
-    if not title:
-        return jsonify({"error": "title is required"}), 400
-    if len(title) > 200:
-        return jsonify({"error": "title is too long (max 200 characters)"}), 400
+    title, err = _clean_title(data.get("title"))
+    if err:
+        return jsonify({"error": err}), 400
     conn = get_db()
     cur = conn.execute(f"UPDATE {table} SET title = ? WHERE id = ?", (title, row_id))
     conn.commit()
@@ -3489,8 +3539,50 @@ def _rename(table, row_id):
 
 @app.route("/api/learning-plans/<int:plan_id>", methods=["PUT"])
 @parent_required
-def rename_learning_plan(plan_id):
-    return _rename("learning_plan", plan_id)
+def update_learning_plan(plan_id):
+    """Change a plan's title and/or tags (nothing else)."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not ({"title", "tags"} & set(data)):
+        return jsonify({"error": "JSON body with a title and/or tags is required"}), 400
+    extra = sorted(set(data) - {"title", "tags"})
+    if extra:
+        return jsonify({"error": f"Only the title and tags can be changed (got {', '.join(extra)})"}), 400
+    fields = {}
+    if "title" in data:
+        title, err = _clean_title(data["title"])
+        if err:
+            return jsonify({"error": err}), 400
+        fields["title"] = title
+    if "tags" in data:
+        tags, err = _normalize_plan_tags(data["tags"])
+        if err:
+            return jsonify({"error": err}), 400
+        fields["tags"] = json.dumps(tags)
+    conn = get_db()
+    cur = conn.execute(
+        f"UPDATE learning_plan SET {', '.join(f'{k} = ?' for k in fields)} WHERE id = ?",
+        (*fields.values(), plan_id)
+    )
+    conn.commit()
+    plan = conn.execute("SELECT * FROM learning_plan WHERE id = ?", (plan_id,)).fetchone()
+    conn.close()
+    if cur.rowcount == 0 or not plan:
+        return jsonify({"error": "Not found"}), 404
+    return jsonify({"id": plan_id, "title": plan["title"], "tags": _plan_tags(plan)})
+
+
+@app.route("/api/learning-plan-tags", methods=["GET"])
+@parent_required
+def list_learning_plan_tags():
+    """All plan tags in use (any child), most used first, for suggestions."""
+    conn = get_db()
+    rows = conn.execute("SELECT tags FROM learning_plan").fetchall()
+    conn.close()
+    counts = {}
+    for r in rows:
+        for t in _plan_tags(r):
+            counts[t] = counts.get(t, 0) + 1
+    return jsonify([{"tag": t, "count": n} for t, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))])
 
 
 @app.route("/api/learning-plans/<int:plan_id>", methods=["DELETE"])

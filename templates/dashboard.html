@@ -15,15 +15,26 @@
 </div>
 
 {% if learning_plans %}
-<div style="margin-bottom: 30px;">
+<style>
+    .plan-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+    .plan-filter-row button { border: 1px solid #cbd5e0; background: #fff; color: #4a5568; border-radius: 16px; padding: 5px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .plan-filter-row button.active { background: #667eea; border-color: #667eea; color: #fff; }
+    .plan-filter-row button .n { opacity: 0.7; font-weight: 400; margin-left: 3px; }
+    .plan-tag-chip { display: inline-block; background: #ebf4ff; color: #434190; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 600; margin: 4px 4px 0 0; }
+</style>
+<div style="margin-bottom: 30px;" id="learning-plans">
     <h2>Learning Plans</h2>
+    <div class="plan-filter-row" id="plan-status-filter"></div>
+    <div class="plan-filter-row" id="plan-tag-filter"></div>
+    <div id="plan-filter-empty" class="card" style="display: none; color: #666;"></div>
     {% for lp in learning_plans %}
-    <div class="card" style="display: flex; justify-content: space-between; align-items: center;">
+    <div class="card plan-card" data-status="{{ 'done' if lp.status in ('completed', 'reviewed') else 'open' }}" data-tags="{{ lp.tags|tojson|forceescape }}" style="display: flex; justify-content: space-between; align-items: center;">
         <div>
             <strong style="font-size: 18px;">{{ lp.title }}</strong>
             <div style="font-size: 14px; color: #666;">
                 {{ lp.item_count }} items | {{ 'Reviewed' if lp.status == 'reviewed' else 'Completed' if lp.status == 'completed' else 'In Progress' }}
             </div>
+            {% if lp.tags %}<div>{% for t in lp.tags %}<span class="plan-tag-chip">{{ t }}</span>{% endfor %}</div>{% endif %}
         </div>
         <a href="/child/{{ child.id }}/learning-plan/{{ lp.id }}" class="btn {{ 'btn-primary' if lp.status in ('completed', 'reviewed') else 'btn-success' }}" style="padding: 10px 25px;">
             {{ 'Review' if lp.status in ('completed', 'reviewed') else 'Continue' }}
@@ -31,6 +42,56 @@
     </div>
     {% endfor %}
 </div>
+<script>
+(function () {
+    // Filter the plan list by status and tag (counts follow the other filter)
+    const cards = Array.from(document.querySelectorAll('#learning-plans .plan-card'));
+    cards.forEach(c => { c._tags = JSON.parse(c.dataset.tags || '[]'); });
+    const STATUSES = [['open', 'In progress'], ['done', 'Completed'], ['all', 'All']];
+    const UNTAGGED = ':untagged';  // ':' never appears in a tag
+    let status = 'open', tag = 'all';
+
+    const hasStatus = (c, s) => s === 'all' || c.dataset.status === s;
+    const hasTag = (c, t) => t === 'all' || (t === UNTAGGED ? !c._tags.length : c._tags.includes(t));
+    const esc = t => t.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+    const btn = (kind, val, label, n, on) =>
+        `<button type="button" class="${on ? 'active' : ''}" data-kind="${kind}" data-val="${esc(val)}">${esc(label)}<span class="n">${n}</span></button>`;
+
+    function render() {
+        const allTags = [...new Set(cards.flatMap(c => c._tags))].sort();
+        if (tag !== 'all' && tag !== UNTAGGED && !allTags.includes(tag)) tag = 'all';
+        document.getElementById('plan-status-filter').innerHTML = STATUSES.map(([v, label]) =>
+            btn('status', v, label, cards.filter(c => hasStatus(c, v) && hasTag(c, tag)).length, v === status)).join('');
+        const inStatus = cards.filter(c => hasStatus(c, status));
+        const tagRow = document.getElementById('plan-tag-filter');
+        if (allTags.length) {
+            const options = [['all', 'All tags'], ...allTags.map(t => [t, t])];
+            if (cards.some(c => !c._tags.length)) options.push([UNTAGGED, 'Untagged']);
+            tagRow.innerHTML = options.map(([v, label]) =>
+                btn('tag', v, label, inStatus.filter(c => hasTag(c, v)).length, v === tag)).join('');
+        } else {
+            tagRow.innerHTML = '';
+        }
+        let shown = 0;
+        cards.forEach(c => {
+            const on = hasStatus(c, status) && hasTag(c, tag);
+            c.style.display = on ? 'flex' : 'none';
+            if (on) shown++;
+        });
+        const empty = document.getElementById('plan-filter-empty');
+        empty.style.display = shown ? 'none' : 'block';
+        empty.textContent = status === 'open' ? 'No plans in progress here.' : status === 'done' ? 'No completed plans here.' : 'No plans here.';
+    }
+
+    document.getElementById('learning-plans').addEventListener('click', e => {
+        const b = e.target.closest('.plan-filter-row button');
+        if (!b) return;
+        if (b.dataset.kind === 'status') status = b.dataset.val; else tag = b.dataset.val;
+        render();
+    });
+    render();
+})();
+</script>
 {% endif %}
 
 <div id="practice-tests" style="margin-bottom: 30px; display: none;">

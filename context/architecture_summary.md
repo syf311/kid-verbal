@@ -108,7 +108,7 @@ kid-verbal/
 - `qb_request_key` — Idempotency-Key → created resource
 
 ### Learning Plans
-- `learning_plan` — bundles of activities (draft → released → completed)
+- `learning_plan` — bundles of activities (draft → released → completed); `tags` = JSON list of normalized tags (kid dashboard filter)
 - `learning_plan_item` — items in a plan (vocab study, reading, math test, writing test, science study/test)
 
 ### Configuration

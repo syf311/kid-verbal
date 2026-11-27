@@ -1,6 +1,6 @@
 # Current State
 
-*Last updated: 2026-10-17*
+*Last updated: 2026-11-27*
 
 ## What's Built and Working
 
@@ -73,6 +73,7 @@
 
 ### Learning Plans
 - Bundle activities across subjects into daily plans
+- **Tags + kid filter** (task_020): free-form tags per plan (create/manage page, parent Plans tab chips, `PUT /api/learning-plans/<id>` `tags`); kid dashboard filters plans by status (In progress default / Completed / All) and tag (incl. Untagged)
 - Supports all activity types: vocab study, vocab test, reading, math test, math bank test, writing test, science study, science test
 - Adding reading assignment auto-creates a writing summary assignment (grade-level word limits)
 - Adding reading assignment auto-creates power words study session if words are in child's vocab
@@ -106,6 +107,7 @@
 
 ## Recent Changes (latest commits)
 
+1. **Learning plan tags and kid plan filter** (task_020) — new `learning_plan.tags` (JSON list, existing plans untagged); parent adds/removes tags on the plan create/manage page with suggestions from `GET /api/learning-plan-tags`; `POST`/`PUT /api/learning-plans` accept `tags` (normalized lowercase-hyphen, max 10 × 40 chars). Kid dashboard plan list gets status (In progress / Completed / All) and tag (each tag / Untagged) filters with counts, and tag chips on cards.
 1. **Kids see neutral learning plan titles** (task_019) — plan titles can name a contest ("AMC 8 Test Plan"), so a child sees "Learning Plan #<plan id>" on the dashboard, plan page and plan API; stored titles and parent pages unchanged.
 1. **Kids see neutral exam titles** (task_019) — exam titles name the contest and year, so a child (and the parent's Kid view) sees "Math Exam #<test id>" on the test page, browser tab, review page, learning plan and test list/summary APIs; stored titles and parent pages unchanged.
 1. **Exam mode also hides where a question comes from** (task_019) — `_math_kid_view` no longer checks the mode: in exam and practice a child gets the title-free picture and no contest/year/problem number/source/origin (test page + review); parents unchanged. Builder "Full Exam" now fills the title "Full Exam" instead of "<contest> <year>".

@@ -855,6 +855,12 @@ function renderWritingTests(childId, data) {
 
 // ── Render plans tab ──
 
+function planTagChips(tags) {
+    return (tags || []).map(t =>
+        ` <span style="display:inline-block; background:#ebf4ff; color:#434190; border-radius:10px; padding:1px 8px; font-size:12px; font-weight:600; margin-left:4px;">${escHtml(t)}</span>`
+    ).join('');
+}
+
 function renderPlansTab(childId, data) {
     const plans = data.learning_plans || [];
     const drafts = plans.filter(p => p.status === 'draft');
@@ -869,7 +875,7 @@ function renderPlansTab(childId, data) {
         draftList.innerHTML = drafts.map(p => `
             <div class="list-item">
                 <div class="info">
-                    <strong>${escHtml(p.title)}</strong>
+                    <strong>${escHtml(p.title)}</strong>${planTagChips(p.tags)}
                     <div class="meta">${p.created_at.slice(0,10)} &middot; ${p.item_count} items</div>
                 </div>
                 <div class="actions">
@@ -889,7 +895,7 @@ function renderPlansTab(childId, data) {
             return `
             <div class="list-item">
                 <div class="info">
-                    <strong>${escHtml(p.title)}</strong>
+                    <strong>${escHtml(p.title)}</strong>${planTagChips(p.tags)}
                     <div class="meta">${p.created_at.slice(0,10)} &middot; ${p.completed_item_count}/${p.item_count} items done (${pct}%)</div>
                 </div>
                 <div class="actions">
@@ -907,7 +913,7 @@ function renderPlansTab(childId, data) {
         compList.innerHTML = completed.map(p => `
             <div class="list-item">
                 <div class="info">
-                    <strong>${escHtml(p.title)}</strong>
+                    <strong>${escHtml(p.title)}</strong>${planTagChips(p.tags)}
                     <div class="meta">${(p.completed_at || p.created_at).slice(0,10)} &middot; ${p.item_count} items &middot; All done</div>
                 </div>
                 <div class="actions">
@@ -924,7 +930,7 @@ function renderPlansTab(childId, data) {
         revList.innerHTML = reviewed.map(p => `
             <div class="list-item">
                 <div class="info">
-                    <strong>${escHtml(p.title)}</strong>
+                    <strong>${escHtml(p.title)}</strong>${planTagChips(p.tags)}
                     <div class="meta">${(p.completed_at || p.created_at).slice(0,10)} &middot; ${p.item_count} items &middot; Reviewed</div>
                 </div>
                 <div class="actions">

@@ -646,6 +646,13 @@ def init_db():
     """)
     conn.commit()
 
+    # Migration: learning plan tags (JSON list of normalized tags) for the kid's plan filter
+    try:
+        conn.execute("ALTER TABLE learning_plan ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+
     init_question_bank_tables(conn)
 
     conn.close()
