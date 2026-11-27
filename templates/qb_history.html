@@ -10,6 +10,11 @@
     .h-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     .h-row .meta { font-size: 14px; color: #666; margin-top: 3px; }
     .score { font-size: 22px; font-weight: 800; min-width: 64px; text-align: right; }
+    .tag-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: -6px 0 16px; }
+    .tag-filter button { border: 1px solid #cbd5e0; background: #fff; color: #4a5568; border-radius: 16px; padding: 5px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .tag-filter button.active { background: #667eea; border-color: #667eea; color: #fff; }
+    .tag-filter button .n { opacity: 0.7; font-weight: 400; margin-left: 3px; }
+    .tag-chip { display: inline-block; background: #ebf4ff; color: #434190; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 600; margin: 4px 4px 0 0; }
     .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; background: #ebf4ff; color: #5a67d8; }
 </style>
 {% endblock %}
@@ -23,6 +28,7 @@
     <button data-t="{{ key }}" onclick="setTrack('{{ key }}')">{{ label }}</button>
     {% endfor %}
 </div>
+<div class="tag-filter" id="tag-filter"></div>
 <div id="list"><div style="text-align:center; padding:40px; color:#666;">Loading...</div></div>
 {% include "_qb_disclaimer.html" %}
 {% endblock %}
@@ -31,6 +37,10 @@
 <script>
 const childId = {{ child.id }};
 let track = '';
+let tag = 'all';
+let rows = [];
+const UNTAGGED = ':untagged';  // ':' never appears in a tag
+const hasTag = (t, v) => v === 'all' || (v === UNTAGGED ? !t.tags.length : t.tags.includes(v));
 
 function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
 
@@ -42,10 +52,26 @@ function setTrack(t) {
 
 async function load() {
     const res = await fetch(`/api/children/${childId}/qb-test-history${track ? `?track=${track}` : ''}`);
-    const rows = res.ok ? await res.json() : [];
+    rows = res.ok ? await res.json() : [];
+    render();
+}
+
+function setTag(v) {
+    tag = v;
+    render();
+}
+
+function render() {
+    const allTags = [...new Set(rows.flatMap(t => t.tags))].sort();
+    if (tag !== 'all' && tag !== UNTAGGED && !allTags.includes(tag)) tag = 'all';
+    const options = allTags.length ? [['all', 'All tags'], ...allTags.map(t => [t, t])] : [];
+    if (allTags.length && rows.some(t => !t.tags.length)) options.push([UNTAGGED, 'Untagged']);
+    document.getElementById('tag-filter').innerHTML = options.map(([v, label]) =>
+        `<button type="button" class="${v === tag ? 'active' : ''}" data-val="${esc(v)}" onclick="setTag(this.dataset.val)">${esc(label)}<span class="n">${rows.filter(t => hasTag(t, v)).length}</span></button>`).join('');
+    const shown = rows.filter(t => hasTag(t, tag));
     const list = document.getElementById('list');
-    if (!rows.length) { list.innerHTML = '<p style="color:#999; text-align:center; padding:30px;">No practice tests yet.</p>'; return; }
-    list.innerHTML = rows.map(t => {
+    if (!shown.length) { list.innerHTML = `<p style="color:#999; text-align:center; padding:30px;">${rows.length ? 'No practice tests with this tag.' : 'No practice tests yet.'}</p>`; return; }
+    list.innerHTML = shown.map(t => {
         const done = t.status === 'completed';
         const color = !done ? '#a0aec0' : t.score >= 80 ? '#38a169' : t.score >= 60 ? '#dd6b20' : '#e53e3e';
         const href = done ? `/child/${childId}/qb-test/${t.id}/review` : `/child/${childId}/qb-test/${t.id}`;
@@ -55,6 +81,7 @@ async function load() {
                     <strong style="font-size:17px;">${esc(t.title)}</strong>
                     <div class="meta"><span class="pill">${esc(t.track_label)}</span> Grade ${t.grade} &middot; ${esc(t.section_label)}
                         &middot; ${t.question_count} questions &middot; ${(done ? t.submitted_at : t.created_at || '').slice(0, 10)}</div>
+                    ${t.tags.length ? `<div>${t.tags.map(x => `<span class="tag-chip">${esc(x)}</span>`).join('')}</div>` : ''}
                 </div>
                 <div class="score" style="color:${color};">${done ? t.score + '%' : `${t.answered_count}/${t.question_count}`}</div>
             </div></a>`;

@@ -14,7 +14,6 @@
     </div>
 </div>
 
-{% if learning_plans %}
 <style>
     .plan-filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
     .plan-filter-row button { border: 1px solid #cbd5e0; background: #fff; color: #4a5568; border-radius: 16px; padding: 5px 12px; font-size: 13px; font-weight: 600; cursor: pointer; }
@@ -22,6 +21,7 @@
     .plan-filter-row button .n { opacity: 0.7; font-weight: 400; margin-left: 3px; }
     .plan-tag-chip { display: inline-block; background: #ebf4ff; color: #434190; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 600; margin: 4px 4px 0 0; }
 </style>
+{% if learning_plans %}
 <div style="margin-bottom: 30px;" id="learning-plans">
     <h2>Learning Plans</h2>
     <div class="plan-filter-row" id="plan-status-filter"></div>
@@ -99,6 +99,7 @@
         <h2>Practice Tests</h2>
         <a href="/child/{{ child.id }}/qb-history" style="color: #667eea; text-decoration: none; font-size: 14px;">History &rarr;</a>
     </div>
+    <div class="plan-filter-row" id="practice-tag-filter"></div>
     <div id="practice-tests-list"></div>
 </div>
 
@@ -404,14 +405,35 @@
 fetch('/api/children/{{ child.id }}/qb-test-history?status=pending').then(r => r.ok ? r.json() : []).then(rows => {
     if (!rows.length) return;
     const esc = s => { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; };
-    document.getElementById('practice-tests-list').innerHTML = rows.map(t => `
-        <div class="card" style="display: flex; justify-content: space-between; align-items: center;">
+    const UNTAGGED = ':untagged';  // ':' never appears in a tag
+    let tag = 'all';
+    const hasTag = (t, v) => v === 'all' || (v === UNTAGGED ? !t.tags.length : t.tags.includes(v));
+    function render() {
+        const allTags = [...new Set(rows.flatMap(t => t.tags))].sort();
+        const row = document.getElementById('practice-tag-filter');
+        if (allTags.length) {
+            const options = [['all', 'All tags'], ...allTags.map(t => [t, t])];
+            if (rows.some(t => !t.tags.length)) options.push([UNTAGGED, 'Untagged']);
+            row.innerHTML = options.map(([v, label]) =>
+                `<button type="button" class="${v === tag ? 'active' : ''}" data-val="${esc(v)}">${esc(label)}<span class="n">${rows.filter(t => hasTag(t, v)).length}</span></button>`).join('');
+        }
+        document.getElementById('practice-tests-list').innerHTML = rows.filter(t => hasTag(t, tag)).map(t => `
+        <div class="card practice-card" style="display: flex; justify-content: space-between; align-items: center;">
             <div>
                 <strong style="font-size: 18px;">${esc(t.title)}</strong>
                 <div style="font-size: 14px; color: #666;">${t.question_count} questions${t.answered_count ? ` | ${t.answered_count} answered` : ''} | ${t.created_at.slice(0, 10)}</div>
+                ${t.tags.length ? `<div>${t.tags.map(x => `<span class="plan-tag-chip">${esc(x)}</span>`).join('')}</div>` : ''}
             </div>
             <a href="/child/{{ child.id }}/qb-test/${t.id}" class="btn btn-success" style="padding: 10px 25px;">${t.answered_count ? 'Continue' : 'Start'}</a>
         </div>`).join('');
+    }
+    document.getElementById('practice-tag-filter').addEventListener('click', e => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        tag = b.dataset.val;
+        render();
+    });
+    render();
     document.getElementById('practice-tests').style.display = '';
 });
 </script>

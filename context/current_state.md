@@ -69,6 +69,7 @@
 - Child test page with immediate per-question feedback (answers recorded server-side, first answer final), review page, practice history
 - API token (Settings) for an external assistant: `Authorization: Bearer`, hash stored; `Idempotency-Key` header on creates
 - Not in learning plans (v1). Seed import of the 113 existing questions pending source files
+- **Tags + kid filter** (task_021): parent tags practice tests one by one or in batch on the parent home Practice tab; kid dashboard Practice Tests and Practice History filter by tag (incl. Untagged); `PUT /api/qb-tests/<id>`, `POST /api/qb-tests/tags` (batch), `GET /api/qb-test-tags`
 - Disclaimer on every page: original practice questions, not affiliated with or endorsed by the publishers of CogAT/i-Ready
 
 ### Learning Plans
@@ -107,6 +108,7 @@
 
 ## Recent Changes (latest commits)
 
+1. **Practice test tags and kid filter** (task_021) — new `qb_test.tags` (JSON list, existing tests untagged). Parent home Practice tab: tag chips, per-test inline tag editor and batch Add/Remove tag on ticked tests (suggestions from practice + plan tags). Kid dashboard Practice Tests and Practice History get a tag filter with counts and tag chips. API (parent or token): `POST /api/qb-tests` accepts `tags`, `PUT /api/qb-tests/<id>` `{tags}`, `POST /api/qb-tests/tags` batch add/remove (all or nothing), `GET /api/qb-test-tags`.
 1. **Learning plan tags and kid plan filter** (task_020) — new `learning_plan.tags` (JSON list, existing plans untagged); parent adds/removes tags on the plan create/manage page with suggestions from `GET /api/learning-plan-tags`; `POST`/`PUT /api/learning-plans` accept `tags` (normalized lowercase-hyphen, max 10 × 40 chars). Kid dashboard plan list gets status (In progress / Completed / All) and tag (each tag / Untagged) filters with counts, and tag chips on cards.
 1. **Kids see neutral learning plan titles** (task_019) — plan titles can name a contest ("AMC 8 Test Plan"), so a child sees "Learning Plan #<plan id>" on the dashboard, plan page and plan API; stored titles and parent pages unchanged.
 1. **Kids see neutral exam titles** (task_019) — exam titles name the contest and year, so a child (and the parent's Kid view) sees "Math Exam #<test id>" on the test page, browser tab, review page, learning plan and test list/summary APIs; stored titles and parent pages unchanged.

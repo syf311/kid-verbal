@@ -212,6 +212,17 @@
         align-items: center;
     }
     .list-item:last-child { border-bottom: none; }
+    .qb-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+    .qb-batch input { width: 220px; padding: 6px 10px; font-size: 13px; margin: 0; }
+    .qb-batch .btn { padding: 5px 10px; font-size: 12px; margin: 0; }
+    .qb-batch .btn:not(.btn-success):not(.btn-danger) { background: #edf2f7; color: #4a5568; }
+    .qb-tag-hint { width: 100%; font-size: 12px; color: #718096; }
+    .qb-check { width: 16px; height: 16px; margin: 0 10px 0 0; flex-shrink: 0; }
+    .qb-tag { display: inline-flex; align-items: center; gap: 2px; background: #ebf4ff; color: #434190; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 600; margin: 4px 4px 0 0; }
+    .qb-tag button { border: none; background: none; color: #667eea; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 0 0 2px; }
+    .qb-tag-editor { margin-top: 6px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+    .qb-tag-editor input { width: 180px; padding: 4px 8px; font-size: 13px; margin: 0; }
+    .qb-tag-editor .sugg { border: 1px dashed #a3bffa; background: #fff; color: #4c51bf; border-radius: 10px; padding: 1px 8px; font-size: 12px; cursor: pointer; }
     .list-item .info strong { font-size: 14px; }
     .list-item .info .meta { font-size: 12px; color: #999; margin-top: 2px; }
     .list-item .actions { display: flex; gap: 4px; align-items: center; flex-shrink: 0; }
@@ -446,6 +457,17 @@
         <!-- CogAT-style / i-Ready-style practice tab -->
         <div class="tab-panel" data-panel="practice" id="panel-practice">
             <div class="quick-links" id="practice-links"></div>
+            <div class="dash-card qb-batch" id="practice-batch">
+                <span id="qb-batch-count">0 selected</span>
+                <input type="text" id="qb-batch-tag" placeholder="tag, e.g. cogat-grade4-verbal" list="qb-tag-options" autocomplete="off">
+                <datalist id="qb-tag-options"></datalist>
+                <button class="btn btn-success" onclick="qbBatchTag('add')">Add tag</button>
+                <button class="btn btn-danger" onclick="qbBatchTag('remove')">Remove tag</button>
+                <button class="btn" onclick="qbSelectAll('pending')">Select all pending</button>
+                <button class="btn" onclick="qbSelectAll('none')">Clear</button>
+                <span id="qb-batch-msg" style="color:#2f855a; font-weight:600;"></span>
+                <div class="qb-tag-hint">Your child sees these tags and can filter practice tests by them.</div>
+            </div>
             <div class="dash-card">
                 <h3>Pending Practice Tests</h3>
                 <div id="practice-pending-list"><span class="empty-msg">Loading...</span></div>
@@ -563,26 +585,133 @@ function updateQuickLinks(childId) {
 
 // ── CogAT-style / i-Ready-style practice tab ──
 
+let qbRows = [];
+let qbSelected = new Set();
+let qbEditing = null;      // id of the test whose tag editor is open
+let qbKnownTags = [];
+
+function qbNormTag(t) {
+    return t.trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/[^\p{L}\p{N}_-]/gu, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '');
+}
+
+async function qbLoadKnownTags() {
+    // Suggestions: tags already used on practice tests and learning plans
+    const lists = await Promise.all(['/api/qb-test-tags', '/api/learning-plan-tags'].map(u =>
+        fetch(u).then(r => r.ok ? r.json() : []).catch(() => [])));
+    qbKnownTags = [...new Set(lists.flat().map(r => r.tag))];
+    document.getElementById('qb-tag-options').innerHTML = qbKnownTags.map(t => `<option value="${escHtml(t)}">`).join('');
+}
+
 async function loadPracticeTab(childId) {
     const res = await fetch(`/api/children/${childId}/qb-test-history`);
     if (!res.ok || currentChildId !== childId) return;
-    const rows = await res.json();
-    const item = t => `
+    qbRows = await res.json();
+    const ids = new Set(qbRows.map(t => t.id));
+    qbSelected = new Set([...qbSelected].filter(id => ids.has(id)));
+    renderPracticeTab();
+    qbLoadKnownTags().then(() => { if (qbEditing) renderPracticeTab(); });
+}
+
+function qbTagEditor(t) {
+    const sugg = qbKnownTags.filter(x => !t.tags.includes(x)).slice(0, 12);
+    return `<div class="qb-tag-editor">
+        <input type="text" id="qb-tag-input-${t.id}" placeholder="Add a tag, press Enter" autocomplete="off"
+               onkeydown="if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); qbAddTag(${t.id}, this.value); }">
+        ${sugg.map(x => `<button type="button" class="sugg" data-tag="${escHtml(x)}" onclick="qbAddTag(${t.id}, this.dataset.tag)">+ ${escHtml(x)}</button>`).join('')}
+    </div>`;
+}
+
+function renderPracticeTab() {
+    const childId = currentChildId;
+    const item = t => {
+        const editing = qbEditing === t.id;
+        const chips = (t.tags || []).map((x, i) => `<span class="qb-tag">${escHtml(x)}${editing
+            ? `<button type="button" title="Remove" onclick="qbRemoveTag(${t.id}, ${i})">&times;</button>` : ''}</span>`).join('');
+        return `
         <div class="list-item">
-            <div class="info">
-                <strong>${escHtml(t.title)}</strong>
-                <div class="meta">${t.created_at.slice(0,10)} &middot; ${t.question_count} questions${t.status === 'completed'
-                    ? ` &middot; ${t.correct_count}/${t.total_count} (${t.score}%)` : ` &middot; ${t.answered_count} answered`}</div>
+            <div class="info" style="display:flex; align-items:flex-start;">
+                <input type="checkbox" class="qb-check" ${qbSelected.has(t.id) ? 'checked' : ''} onchange="qbToggleSelect(${t.id}, this.checked)">
+                <div>
+                    <strong>${escHtml(t.title)}</strong>
+                    <div class="meta">${t.created_at.slice(0,10)} &middot; ${t.question_count} questions${t.status === 'completed'
+                        ? ` &middot; ${t.correct_count}/${t.total_count} (${t.score}%)` : ` &middot; ${t.answered_count} answered`}</div>
+                    ${chips ? `<div>${chips}</div>` : ''}
+                    ${editing ? qbTagEditor(t) : ''}
+                </div>
             </div>
             <div class="actions">
+                <button class="btn" style="background:#edf2f7; color:#4a5568;" onclick="qbToggleEditor(${t.id})">${editing ? 'Done' : 'Tags'}</button>
                 <a href="/child/${childId}/qb-test/${t.id}${t.status === 'completed' ? '/review' : ''}" class="btn btn-primary">${t.status === 'completed' ? 'Review' : 'Open'}</a>
                 <button class="btn btn-danger" onclick="deletePracticeTest(${t.id})">Delete</button>
             </div>
         </div>`;
-    const pending = rows.filter(t => t.status !== 'completed');
-    const done = rows.filter(t => t.status === 'completed').slice(0, 20);
+    };
+    const pending = qbRows.filter(t => t.status !== 'completed');
+    const done = qbRows.filter(t => t.status === 'completed').slice(0, 20);
     document.getElementById('practice-pending-list').innerHTML = pending.length ? pending.map(item).join('') : '<span class="empty-msg">No pending practice tests.</span>';
     document.getElementById('practice-completed-list').innerHTML = done.length ? done.map(item).join('') : '<span class="empty-msg">No completed practice tests.</span>';
+    document.getElementById('qb-batch-count').textContent = `${qbSelected.size} selected`;
+    if (qbEditing) {
+        const input = document.getElementById(`qb-tag-input-${qbEditing}`);
+        if (input) input.focus();
+    }
+}
+
+function qbToggleSelect(id, on) {
+    if (on) qbSelected.add(id); else qbSelected.delete(id);
+    document.getElementById('qb-batch-count').textContent = `${qbSelected.size} selected`;
+}
+
+function qbSelectAll(which) {
+    qbSelected = which === 'pending' ? new Set(qbRows.filter(t => t.status !== 'completed').map(t => t.id)) : new Set();
+    renderPracticeTab();
+}
+
+function qbToggleEditor(id) {
+    qbEditing = qbEditing === id ? null : id;
+    renderPracticeTab();
+}
+
+async function qbSaveTags(t, tags) {
+    const res = await fetch(`/api/qb-tests/${t.id}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tags })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { alert('Error: ' + (data.error || 'Failed to save tags')); return; }
+    t.tags = data.tags;
+    data.tags.forEach(x => { if (!qbKnownTags.includes(x)) qbKnownTags.push(x); });
+    renderPracticeTab();
+}
+
+function qbAddTag(id, raw) {
+    const t = qbRows.find(r => r.id === id);
+    const add = raw.split(',').map(qbNormTag).filter(x => x && !t.tags.includes(x));
+    if (!add.length) { renderPracticeTab(); return; }
+    qbSaveTags(t, [...t.tags, ...add]);
+}
+
+function qbRemoveTag(id, i) {
+    const t = qbRows.find(r => r.id === id);
+    qbSaveTags(t, t.tags.filter((_, j) => j !== i));
+}
+
+async function qbBatchTag(op) {
+    const input = document.getElementById('qb-batch-tag');
+    const tags = input.value.split(',').map(qbNormTag).filter(Boolean);
+    if (!qbSelected.size) { alert('Select practice tests first'); return; }
+    if (!tags.length) { alert('Enter a tag'); return; }
+    const res = await fetch('/api/qb-tests/tags', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ test_ids: [...qbSelected], [op]: tags })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { alert('Error: ' + (data.error || 'Failed')); return; }
+    const byId = Object.fromEntries(data.tests.map(r => [r.id, r.tags]));
+    qbRows.forEach(t => { if (byId[t.id]) t.tags = byId[t.id]; });
+    input.value = '';
+    document.getElementById('qb-batch-msg').textContent = `${op === 'add' ? 'Added' : 'Removed'} ${tags.join(', ')} on ${data.updated} test${data.updated === 1 ? '' : 's'}`;
+    qbLoadKnownTags();
+    renderPracticeTab();
 }
 
 async function deletePracticeTest(id) {

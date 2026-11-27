@@ -126,14 +126,14 @@ def _plan_title(plan):
     return plan["title"]
 
 
-MAX_PLAN_TAGS = 10
-MAX_PLAN_TAG_LEN = 40
+MAX_TAGS = 10
+MAX_TAG_LEN = 40
 
 
-def _plan_tags(plan):
-    """Stored tags of a plan row as a list."""
+def _row_tags(row):
+    """Stored tags (JSON list) of a learning plan / practice test row as a list."""
     try:
-        tags = json.loads(plan["tags"] or "[]")
+        tags = json.loads(row["tags"] or "[]")
     except (ValueError, TypeError, IndexError, KeyError):
         return []
     return tags if isinstance(tags, list) else []
@@ -141,10 +141,10 @@ def _plan_tags(plan):
 
 def _plan_out(plan, **extra):
     """Plan row as a dict for templates/JSON: kid-safe title, tags as a list."""
-    return dict(plan, title=_plan_title(plan), tags=_plan_tags(plan), **extra)
+    return dict(plan, title=_plan_title(plan), tags=_row_tags(plan), **extra)
 
 
-def _normalize_plan_tags(value):
+def _normalize_tags(value):
     """Tags from the API -> (list, error). Lowercase, spaces/underscores become hyphens, duplicates dropped."""
     if not isinstance(value, list):
         return None, "tags must be a list of strings"
@@ -157,12 +157,12 @@ def _normalize_plan_tags(value):
         tag = re.sub(r"-{2,}", "-", tag).strip("-")
         if not tag:
             continue
-        if len(tag) > MAX_PLAN_TAG_LEN:
-            return None, f"tag '{tag}' is too long (max {MAX_PLAN_TAG_LEN} characters)"
+        if len(tag) > MAX_TAG_LEN:
+            return None, f"tag '{tag}' is too long (max {MAX_TAG_LEN} characters)"
         if tag not in tags:
             tags.append(tag)
-    if len(tags) > MAX_PLAN_TAGS:
-        return None, f"too many tags (max {MAX_PLAN_TAGS})"
+    if len(tags) > MAX_TAGS:
+        return None, f"too many tags (max {MAX_TAGS})"
     return tags, None
 
 
@@ -3391,7 +3391,7 @@ def create_learning_plan():
     title = data.get("title", "").strip()
     if not child_id or not title:
         return jsonify({"error": "child_id and title required"}), 400
-    tags, err = _normalize_plan_tags(data.get("tags", []))
+    tags, err = _normalize_tags(data.get("tags", []))
     if err:
         return jsonify({"error": err}), 400
     conn = get_db()
@@ -3554,7 +3554,7 @@ def update_learning_plan(plan_id):
             return jsonify({"error": err}), 400
         fields["title"] = title
     if "tags" in data:
-        tags, err = _normalize_plan_tags(data["tags"])
+        tags, err = _normalize_tags(data["tags"])
         if err:
             return jsonify({"error": err}), 400
         fields["tags"] = json.dumps(tags)
@@ -3568,19 +3568,19 @@ def update_learning_plan(plan_id):
     conn.close()
     if cur.rowcount == 0 or not plan:
         return jsonify({"error": "Not found"}), 404
-    return jsonify({"id": plan_id, "title": plan["title"], "tags": _plan_tags(plan)})
+    return jsonify({"id": plan_id, "title": plan["title"], "tags": _row_tags(plan)})
 
 
 @app.route("/api/learning-plan-tags", methods=["GET"])
 @parent_required
-def list_learning_plan_tags():
+def list_learning_row_tags():
     """All plan tags in use (any child), most used first, for suggestions."""
     conn = get_db()
     rows = conn.execute("SELECT tags FROM learning_plan").fetchall()
     conn.close()
     counts = {}
     for r in rows:
-        for t in _plan_tags(r):
+        for t in _row_tags(r):
             counts[t] = counts.get(t, 0) + 1
     return jsonify([{"tag": t, "count": n} for t, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))])
 
@@ -7223,13 +7223,17 @@ def qb_create_test():
             group = [x for x in question_ids if rows[x]["passage_id"] == pid]
             ordered += sorted(group, key=lambda x: (rows[x]["passage_order"] or 0, x))
 
+    tags, err = _normalize_tags(data.get("tags", []))
+    if err:
+        conn.close()
+        return jsonify({"error": err}), 400
     title = (data.get("title") or "").strip()
     if not title:
         title = f"{qb.TRACK_LABELS[track]} · Grade {grade}"
         if section:
             title += f" · {_qb_section_label(track, section)}"
-    cur = conn.execute("INSERT INTO qb_test (child_id, track, grade, section, title) VALUES (?, ?, ?, ?, ?)",
-                       (child_id, track, grade, section, title))
+    cur = conn.execute("INSERT INTO qb_test (child_id, track, grade, section, title, tags) VALUES (?, ?, ?, ?, ?, ?)",
+                       (child_id, track, grade, section, title, json.dumps(tags)))
     test_id = cur.lastrowid
     for pos, qid in enumerate(ordered):
         conn.execute("INSERT INTO qb_test_question (test_id, question_id, position) VALUES (?, ?, ?)",
@@ -7237,7 +7241,7 @@ def qb_create_test():
     _qb_idem_store(conn, key, "test", test_id)
     conn.commit()
     conn.close()
-    return jsonify({"id": test_id, "title": title, "question_ids": ordered}), 201
+    return jsonify({"id": test_id, "title": title, "tags": tags, "question_ids": ordered}), 201
 
 
 def _qb_load_test(conn, test_id):
@@ -7282,7 +7286,7 @@ def qb_get_test(test_id):
             d.pop("source", None)
         d["answer"] = {"choice": ans["choice"], "is_correct": bool(ans["is_correct"])} if ans else None
         questions.append(d)
-    return jsonify({**dict(test), "questions": questions, "passages": passages,
+    return jsonify({**dict(test), "tags": _row_tags(test), "questions": questions, "passages": passages,
                     "submission": dict(sub) if sub else None,
                     "track_label": qb.TRACK_LABELS.get(test["track"], test["track"]),
                     "section_label": _qb_section_label(test["track"], test["section"]) if test["section"] else None})
@@ -7388,6 +7392,89 @@ def qb_delete_test(test_id):
     return "", 204
 
 
+@app.route("/api/qb-tests/<int:test_id>", methods=["PUT"])
+@parent_or_token_required
+def qb_update_test_tags(test_id):
+    """Replace a practice test's tags: {"tags": [...]}. Nothing else can be changed."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or "tags" not in data:
+        return jsonify({"error": "JSON body with tags is required"}), 400
+    extra = sorted(set(data) - {"tags"})
+    if extra:
+        return jsonify({"error": f"Only tags can be changed (got {', '.join(extra)})"}), 400
+    tags, err = _normalize_tags(data["tags"])
+    if err:
+        return jsonify({"error": err}), 400
+    conn = get_db()
+    cur = conn.execute("UPDATE qb_test SET tags = ? WHERE id = ?", (json.dumps(tags), test_id))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        return jsonify({"error": "Test not found"}), 404
+    return jsonify({"id": test_id, "tags": tags})
+
+
+@app.route("/api/qb-tests/tags", methods=["POST"])
+@parent_or_token_required
+def qb_batch_tags():
+    """Add and/or remove tags on several practice tests: {"test_ids": [...], "add": [...], "remove": [...]}.
+    All or nothing: unknown ids or a test ending up with too many tags change nothing."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "JSON body is required"}), 400
+    extra = sorted(set(data) - {"test_ids", "add", "remove"})
+    if extra:
+        return jsonify({"error": f"Unknown fields: {', '.join(extra)}"}), 400
+    ids = data.get("test_ids")
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        return jsonify({"error": "test_ids (non-empty list of integers) is required"}), 400
+    add, err = _normalize_tags(data.get("add", []))
+    if err:
+        return jsonify({"error": f"add: {err}"}), 400
+    remove, err = _normalize_tags(data.get("remove", []))
+    if err:
+        return jsonify({"error": f"remove: {err}"}), 400
+    if not add and not remove:
+        return jsonify({"error": "add or remove (non-empty list of tags) is required"}), 400
+    ids = list(dict.fromkeys(ids))
+    conn = get_db()
+    rows = {r["id"]: r for r in conn.execute(
+        f"SELECT id, tags FROM qb_test WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()}
+    missing = [i for i in ids if i not in rows]
+    if missing:
+        conn.close()
+        return jsonify({"error": "some tests were not found", "missing": missing}), 404
+    result, too_many = [], []
+    for i in ids:
+        tags = [t for t in _row_tags(rows[i]) if t not in remove]
+        tags += [t for t in add if t not in tags]
+        if len(tags) > MAX_TAGS:
+            too_many.append(i)
+        result.append({"id": i, "tags": tags})
+    if too_many:
+        conn.close()
+        return jsonify({"error": f"these tests would have more than {MAX_TAGS} tags", "test_ids": too_many}), 400
+    for r in result:
+        conn.execute("UPDATE qb_test SET tags = ? WHERE id = ?", (json.dumps(r["tags"]), r["id"]))
+    conn.commit()
+    conn.close()
+    return jsonify({"updated": len(result), "tests": result})
+
+
+@app.route("/api/qb-test-tags", methods=["GET"])
+@parent_or_token_required
+def qb_list_test_tags():
+    """All practice test tags in use, most used first, for suggestions."""
+    conn = get_db()
+    rows = conn.execute("SELECT tags FROM qb_test").fetchall()
+    conn.close()
+    counts = {}
+    for r in rows:
+        for t in _row_tags(r):
+            counts[t] = counts.get(t, 0) + 1
+    return jsonify([{"tag": t, "count": n} for t, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))])
+
+
 def _qb_list_tests(child_id=None):
     track = request.args.get("track")
     status = request.args.get("status")
@@ -7415,6 +7502,7 @@ def _qb_list_tests(child_id=None):
         d = dict(r)
         d["track_label"] = qb.TRACK_LABELS.get(r["track"], r["track"])
         d["section_label"] = _qb_section_label(r["track"], r["section"]) if r["section"] else "Mixed"
+        d["tags"] = _row_tags(r)
         result.append(d)
     return jsonify(result)
 

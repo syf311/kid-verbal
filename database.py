@@ -655,6 +655,13 @@ def init_db():
 
     init_question_bank_tables(conn)
 
+    # Migration: practice test (CogAT/i-Ready style) tags, same format as learning_plan.tags
+    try:
+        conn.execute("ALTER TABLE qb_test ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'")
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+
     conn.close()
 
 
